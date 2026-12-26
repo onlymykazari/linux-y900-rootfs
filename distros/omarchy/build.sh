@@ -153,6 +153,8 @@ IGN_EOF
     sshd.service bluetooth.service serial-getty@ttyGS0.service \
     y900-usb-gadget.service zram-swap.service ufw.service
   systemctl mask NetworkManager-wait-online.service linux-modules-cleanup.service
+  # Prevent plymouthd from blocking boot on console=ttyGS0 when USB serial host DTR is absent.
+  systemctl mask plymouth-start.service plymouth-read-write.service plymouth-quit.service plymouth-quit-wait.service
   systemctl disable getty@tty1.service || true
   systemctl disable omarchy-shutdown-ramfs.timer || true
 

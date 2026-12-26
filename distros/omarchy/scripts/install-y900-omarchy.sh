@@ -383,6 +383,8 @@ run systemctl enable \
   power-profiles-daemon.service \
   systemd-oomd.service
 run systemctl mask NetworkManager-wait-online.service
+# Prevent plymouthd from blocking boot on console=ttyGS0 when USB serial host DTR is absent.
+run systemctl mask plymouth-start.service plymouth-read-write.service plymouth-quit.service plymouth-quit-wait.service
 
 # y900/loom10 lacks CONFIG_NFT_COMPAT and XT_MATCH_LIMIT; enabling ufw
 # sets INPUT DROP while failing to load ACCEPT rules, blackholing Wi-Fi/SSH.
