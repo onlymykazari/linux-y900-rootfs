@@ -96,9 +96,14 @@ cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   export OMARCHY_PATH=/usr/share/omarchy
-  # Disable Landlock sandbox and CheckSpace inside CI container chroot; pacman.conf.y900 is restored at the end.
+  # Disable Landlock sandbox and CheckSpace inside CI container chroot; real pacman.conf + IgnorePkg are restored at the end.
   sed -i "s/^CheckSpace/# CheckSpace/" /etc/pacman.conf
   sed -i "s/^DownloadUser = alpm$/# DownloadUser = alpm\nDisableSandbox/" /etc/pacman.conf
+  # Allow initial mesa/vulkan-freedreno/ppd/upower installation on empty rootfs; block only incompatible packages.
+  cat > /etc/pacman.d/tb522fu-omarchy.conf <<'IGN_EOF'
+[options]
+IgnorePkg = linux-aarch64 linux-firmware-qcom linux-firmware-atheros ath12k-board-fallback kernel-modules-hook omarchy-power-profiles-daemon omarchy-boot-secure
+IGN_EOF
 
   pacman-key --init
   pacman-key --populate archlinuxarm
@@ -154,7 +159,8 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   install -d -m 0755 /etc/systemd/system/omarchy-shutdown-ramfs.timer.d
   printf "[Unit]\nConditionPathExists=!/etc/tb522fu/board\n" > /etc/systemd/system/omarchy-shutdown-ramfs.timer.d/99-y900-disable.conf
 
-  # Restore Landlock DownloadUser=alpm for target boot on y900/omarchy1 kernel.
+  # Restore Landlock DownloadUser=alpm and full IgnorePkg protection for target boot on y900/omarchy1 kernel.
+  install -m 0644 /usr/local/share/y900-omarchy/etc/pacman.d/tb522fu-omarchy.conf /etc/pacman.d/tb522fu-omarchy.conf
   install -m 0644 /usr/local/share/y900-omarchy/etc/pacman.conf.y900 /etc/pacman.conf
 
   # Keep sshd root key login available during bring-up.
