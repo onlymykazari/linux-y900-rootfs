@@ -38,8 +38,8 @@ curl --http1.1 -fL --retry 5 --retry-delay 3 \
 tar -xzf "$BASE_TAR" -C "$ROOTFS" --numeric-owner --same-owner
 chown 0:0 "$ROOTFS"
 chmod 755 "$ROOTFS"
-cp -a "$REPO_ROOT/common/overlay/." "$ROOTFS/"
-cp -a "$REPO_ROOT/common/system/." "$ROOTFS/"
+cp -a --no-preserve=ownership "$REPO_ROOT/common/overlay/." "$ROOTFS/"
+cp -a --no-preserve=ownership "$REPO_ROOT/common/system/." "$ROOTFS/"
 chmod 0600 "$ROOTFS/etc/NetworkManager/system-connections/y900-usb-ncm.nmconnection"
 chmod 0755 \
   "$ROOTFS/usr/local/sbin/y900-usb-gadget-setup" \

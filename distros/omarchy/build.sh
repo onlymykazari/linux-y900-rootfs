@@ -42,8 +42,8 @@ echo "=== [2/6] Extract base & layer common TB522FU configs ==="
 tar -xzf "$BASE_TAR" -C "$ROOTFS" --numeric-owner --same-owner
 chown 0:0 "$ROOTFS"
 chmod 755 "$ROOTFS"
-cp -a "$REPO_ROOT/common/overlay/." "$ROOTFS/"
-cp -a "$REPO_ROOT/common/system/." "$ROOTFS/"
+cp -a --no-preserve=ownership "$REPO_ROOT/common/overlay/." "$ROOTFS/"
+cp -a --no-preserve=ownership "$REPO_ROOT/common/system/." "$ROOTFS/"
 chmod 0600 "$ROOTFS/etc/NetworkManager/system-connections/y900-usb-ncm.nmconnection"
 chmod 0755 \
   "$ROOTFS/usr/local/sbin/y900-usb-gadget-setup" \
@@ -59,7 +59,7 @@ chmod 600 "$WORK/shadow.new"
 mv "$WORK/shadow.new" "$ROOTFS/etc/shadow"
 
 echo "=== [3/6] Layer Omarchy 4 pacman/platform files ==="
-cp -a "$SCRIPT_DIR/." "$ROOTFS/usr/local/share/y900-omarchy/"
+cp -a --no-preserve=ownership "$SCRIPT_DIR/." "$ROOTFS/usr/local/share/y900-omarchy/"
 install -m 0644 -o root -g root "$SCRIPT_DIR/etc/pacman.d/tb522fu-omarchy.conf" "$ROOTFS/etc/pacman.d/tb522fu-omarchy.conf"
 install -m 0644 -o root -g root "$SCRIPT_DIR/etc/pacman.d/mirrorlist.omarchy" "$ROOTFS/etc/pacman.d/mirrorlist"
 install -m 0644 -o root -g root "$SCRIPT_DIR/etc/pacman.conf.y900" "$ROOTFS/etc/pacman.conf"
