@@ -15,3 +15,5 @@ id_ed25519*
 *.pem
 *.key
 vendor-fw/
+__pycache__/
+*.pyc

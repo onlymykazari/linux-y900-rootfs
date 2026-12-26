@@ -42,14 +42,14 @@ jobs:
           while IFS= read -r -d '' f; do
             shebang=$(head -n1 "$f")
             if echo "$shebang" | grep -q 'python'; then
-              python3 -m py_compile "$f"
+              PYTHONDONTWRITEBYTECODE=1 python3 -B -c "import py_compile, sys; py_compile.compile(sys.argv[1], cfile='/tmp/check.pyc', doraise=True)" "$f"
             elif echo "$shebang" | grep -qE '^#!.*\bsh\b' && ! echo "$shebang" | grep -q 'bash'; then
               sh -n "$f"
             else
               bash -n "$f"
             fi
             echo "OK: $f"
-          done < <(find common distros -type f \( -name '*.sh' -o -path '*/sbin/*' -o -path '*/system-sleep/*' -o -path '*/libexec/*' \) -print0)
+          done < <(find common distros -path '*/__pycache__/*' -prune -o -type f \( -name '*.sh' -o -path '*/sbin/*' -o -path '*/system-sleep/*' -o -path '*/libexec/*' \) -print0)
       - name: Audit no proprietary vendor binaries or secrets
         run: |
           set -euo pipefail
