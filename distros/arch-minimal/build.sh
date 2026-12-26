@@ -23,6 +23,9 @@ cleanup() {
       umount -lf "$ROOTFS/$mp" || true
     fi
   done
+  if mountpoint -q "$ROOTFS" 2>/dev/null; then
+    umount -lf "$ROOTFS" || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -47,6 +50,7 @@ awk -F: -v h="$HASH" 'BEGIN{OFS=":"} $1=="root"{$2=h} {print}' "$ROOTFS/etc/shad
 chmod 600 "$WORK/shadow.new"
 mv "$WORK/shadow.new" "$ROOTFS/etc/shadow"
 
+mount --bind "$ROOTFS" "$ROOTFS"
 mount --bind /dev "$ROOTFS/dev"
 mount -t devpts devpts "$ROOTFS/dev/pts"
 mount -t proc proc "$ROOTFS/proc"
@@ -55,11 +59,13 @@ rm -f "$ROOTFS/etc/resolv.conf"
 cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
+  sed -i "s/^CheckSpace/# CheckSpace/" /etc/pacman.conf
   pacman-key --init
   pacman-key --populate archlinuxarm
   pacman -Sy --noconfirm
   pacman -S --needed --noconfirm networkmanager dnsmasq openssh sudo iw wireless-regdb
   systemctl enable NetworkManager.service sshd.service serial-getty@ttyGS0.service y900-usb-gadget.service zram-swap.service
+  sed -i "s/^# CheckSpace/CheckSpace/" /etc/pacman.conf
   rm -rf /var/cache/pacman/pkg/*
 '
 
@@ -67,6 +73,7 @@ cp -f "$REPO_ROOT/common/overlay/etc/resolv.conf" "$ROOTFS/etc/resolv.conf"
 for mp in dev/pts dev proc sys; do
   umount -lf "$ROOTFS/$mp" || true
 done
+umount -lf "$ROOTFS" || true
 
 OUT_TAR="$OUT_DIR/y900-arch-minimal-rootfs.tar.zst"
 tar --numeric-owner --xattrs --acls -I 'zstd -T0 -10' -cf "$OUT_TAR" -C "$ROOTFS" .

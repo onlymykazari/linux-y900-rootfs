@@ -25,6 +25,9 @@ cleanup() {
       umount -lf "$ROOTFS/$mp" || true
     fi
   done
+  if mountpoint -q "$ROOTFS" 2>/dev/null; then
+    umount -lf "$ROOTFS" || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -81,6 +84,7 @@ FB_EOF
 chmod 0755 "$ROOTFS/usr/local/sbin/y900-omarchy-firstboot"
 
 echo "=== [4/6] Chroot install Omarchy 4 packages ==="
+mount --bind "$ROOTFS" "$ROOTFS"
 mount --bind /dev "$ROOTFS/dev"
 mount -t devpts devpts "$ROOTFS/dev/pts"
 mount -t proc proc "$ROOTFS/proc"
@@ -90,7 +94,8 @@ cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
 
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   export OMARCHY_PATH=/usr/share/omarchy
-  # Disable Landlock sandbox inside CI container chroot; pacman.conf keeps DownloadUser=alpm for target boot.
+  # Disable Landlock sandbox and CheckSpace inside CI container chroot; pacman.conf.y900 is restored at the end.
+  sed -i "s/^CheckSpace/# CheckSpace/" /etc/pacman.conf
   sed -i "s/^DownloadUser = alpm$/# DownloadUser = alpm\nDisableSandbox/" /etc/pacman.conf
 
   pacman-key --init
@@ -106,7 +111,7 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   pacman -Sy --disable-download-timeout --noconfirm
   pacman -S --disable-download-timeout --needed --noconfirm omarchy-keyring
   pacman -S --disable-download-timeout --needed --noconfirm omarchy-settings
-  pacman -S --disable-download-timeout --needed --noconfirm omarchy omarchy-nvim maplemono-nf-cn-basic pipewire-jack
+  pacman -S --disable-download-timeout --needed --noconfirm --ask 4 omarchy omarchy-nvim maplemono-nf-cn-basic pipewire-jack
 
   mapfile -t excludes < <(sed -e "s/[[:space:]]*#.*$//" -e "/^[[:space:]]*$/d" /usr/local/share/y900-omarchy/packages/exclude.list)
   mapfile -t defaults < <(omarchy-pkg-defaults aarch64)
@@ -121,7 +126,7 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   mapfile -t extras < <(sed -e "s/[[:space:]]*#.*$//" -e "/^[[:space:]]*$/d" /usr/local/share/y900-omarchy/packages/y900-extras.list)
 
   if (( ${#filtered[@]} > 0 )); then
-    pacman -S --disable-download-timeout --needed --noconfirm "${filtered[@]}"
+    pacman -S --disable-download-timeout --needed --noconfirm --ask 4 "${filtered[@]}"
   fi
   if (( ${#extras[@]} > 0 )); then
     pacman -S --disable-download-timeout --needed --noconfirm "${extras[@]}"
@@ -163,6 +168,7 @@ cp -f "$REPO_ROOT/common/overlay/etc/resolv.conf" "$ROOTFS/etc/resolv.conf"
 for mp in dev/pts dev proc sys; do
   umount -lf "$ROOTFS/$mp" || true
 done
+umount -lf "$ROOTFS" || true
 
 echo "=== [5/6] Guard check ==="
 bash "$SCRIPT_DIR/scripts/y900-omarchy-guard.sh" --root "$ROOTFS"
