@@ -1,0 +1,16 @@
+[Unit]
+Description=Configure 4G LZ4 ZRAM swap
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=swap.target
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash -c 'modprobe zram 2>/dev/null || true; echo lz4 > /sys/block/zram0/comp_algorithm; echo 4G > /sys/block/zram0/disksize; mkswap /dev/zram0; swapon -p 100 /dev/zram0'
+ExecStop=/bin/bash -c 'swapoff /dev/zram0 || true; echo 1 > /sys/block/zram0/reset || true'
+
+[Install]
+WantedBy=swap.target

@@ -1,0 +1,242 @@
+#!/usr/bin/python3 -IB
+"""Rotate the two Y900 chassis volume controls in an active Hyprland session.
+
+Hyprland replacement for y900-porting's niri/DMS tb522fu-sidekeys helper.
+Uses `hyprctl monitors -j` for DSI-1 orientation and `wpctl` (with `pamixer`
+fallback) for volume changes.
+"""
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from contextlib import ExitStack, closing
+
+TARGETS = (
+    ("platform-c400000.spmi-platform-c400000.spmi:pmic@0:pon@1300:resin-event",
+     "pmic_resin", "KEY_VOLUMEDOWN"),
+    ("platform-gpio-keys-event", "gpio-keys", "KEY_VOLUMEUP"),
+)
+OUTPUT_NAME = "DSI-1"
+FIRST_REPEAT_MS = 300
+REPEAT_MS = 50
+STEP_PERCENT = 3
+LOGIN = "org.freedesktop.login1"
+
+
+def parse_landscape(monitors, output_name=OUTPUT_NAME):
+    """Return True if output_name has effective landscape dimensions."""
+    for mon in monitors:
+        if mon.get("name") != output_name:
+            continue
+        width = mon.get("width")
+        height = mon.get("height")
+        if not width or not height:
+            return True
+        transform = int(mon.get("transform", 0))
+        # Hyprland / wl_output transforms 1, 3, 5, 7 swap width and height.
+        if transform % 2 == 1:
+            width, height = height, width
+        return width > height
+    return True
+
+
+def is_landscape():
+    """Query Hyprland for DSI-1 orientation (respects rotation lock)."""
+    try:
+        out = subprocess.check_output(
+            ["hyprctl", "monitors", "-j"],
+            text=True,
+            timeout=1.0,
+            stderr=subprocess.DEVNULL,
+        )
+        return parse_landscape(json.loads(out))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
+
+
+def build_volume_cmd(direction):
+    """Build volume adjustment command using wpctl, falling back to pamixer."""
+    if shutil.which("wpctl"):
+        sign = "+" if direction == "up" else "-"
+        return ("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{STEP_PERCENT}%{sign}")
+    if shutil.which("pamixer"):
+        flag = "-i" if direction == "up" else "-d"
+        return ("pamixer", flag, str(STEP_PERCENT))
+    return None
+
+
+def direction_for_key(key_name, landscape):
+    """Match Y900 chassis button layout: inverted in landscape."""
+    if key_name == "KEY_VOLUMEUP":
+        return "down" if landscape else "up"
+    return "up" if landscape else "down"
+
+
+def run_check():
+    """Dry self-check without requiring evdev hardware nodes."""
+    assert parse_landscape([{"name": "DSI-1", "width": 3840, "height": 2560, "transform": 0}]) is True
+    assert parse_landscape([{"name": "DSI-1", "width": 3840, "height": 2560, "transform": 1}]) is False
+    assert parse_landscape([{"name": "DSI-1", "width": 2560, "height": 3840, "transform": 0}]) is False
+    assert parse_landscape([{"name": "DSI-1", "width": 2560, "height": 3840, "transform": 3}]) is True
+    assert direction_for_key("KEY_VOLUMEUP", True) == "down"
+    assert direction_for_key("KEY_VOLUMEDOWN", True) == "up"
+    assert direction_for_key("KEY_VOLUMEUP", False) == "up"
+    assert direction_for_key("KEY_VOLUMEDOWN", False) == "down"
+    print("tb522fu-sidekeys-hypr: check passed")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Y900 chassis volume keys helper for Hyprland")
+    parser.add_argument("--check", action="store_true", help="Run offline logic self-check and exit")
+    args = parser.parse_args()
+    if args.check:
+        return run_check()
+
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        print("HYPRLAND_INSTANCE_SIGNATURE is not set; exiting.", file=sys.stderr)
+        return 1
+
+    from evdev import InputDevice, ecodes
+    from gi.repository import Gio, GLib, GLibUnix
+
+    if not build_volume_cmd("up"):
+        print("Neither wpctl nor pamixer found in PATH.", file=sys.stderr)
+        return 1
+
+    def spawn(command):
+        Gio.Subprocess.new(command, Gio.SubprocessFlags.STDOUT_SILENCE)
+
+    class Button:
+        def __init__(self, device, key_name, code, fail):
+            self.device = device
+            self.key_name = key_name
+            self.code = code
+            self.fail = fail
+            self.timer = 0
+            self.command = None
+            self.watch = GLibUnix.fd_add_full(
+                GLib.PRIORITY_DEFAULT,
+                device.fd,
+                GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP,
+                self.read,
+            )
+
+        def press(self):
+            if self.timer:
+                return
+            direction = direction_for_key(self.key_name, is_landscape())
+            cmd = build_volume_cmd(direction)
+            if not cmd:
+                return
+            self.command = cmd
+            spawn(self.command)
+            self.timer = GLib.timeout_add(FIRST_REPEAT_MS, self.repeat)
+
+        def repeat(self):
+            self.timer = 0
+            try:
+                if self.code not in self.device.active_keys():
+                    self.release()
+                elif self.command:
+                    spawn(self.command)
+                    self.timer = GLib.timeout_add(REPEAT_MS, self.repeat)
+            except (OSError, GLib.Error) as error:
+                self.fail(error)
+            return GLib.SOURCE_REMOVE
+
+        def release(self):
+            if self.timer:
+                GLib.source_remove(self.timer)
+                self.timer = 0
+            self.command = None
+
+        def read(self, fd, condition, *_):
+            try:
+                if condition & (GLib.IO_ERR | GLib.IO_HUP):
+                    raise OSError(f"{self.device.name} disconnected")
+                for event in self.device.read():
+                    if event.type == ecodes.EV_KEY and event.code == self.code:
+                        if event.value == 1:
+                            self.press()
+                        elif event.value == 0:
+                            self.release()
+            except (OSError, KeyError, ValueError, GLib.Error) as error:
+                self.fail(error)
+            return GLib.SOURCE_CONTINUE
+
+        def close(self):
+            GLib.source_remove(self.watch)
+            if self.timer:
+                GLib.source_remove(self.timer)
+
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    (path,) = bus.call_sync(
+        LOGIN,
+        "/org/freedesktop/login1",
+        LOGIN + ".Manager",
+        "GetSession",
+        GLib.Variant("(s)", (os.environ["XDG_SESSION_ID"],)),
+        GLib.VariantType.new("(o)"),
+        Gio.DBusCallFlags.NONE,
+        1000,
+        None,
+    ).unpack()
+    session = Gio.DBusProxy.new_sync(
+        bus,
+        Gio.DBusProxyFlags.DO_NOT_AUTO_START,
+        None,
+        LOGIN,
+        path,
+        LOGIN + ".Session",
+        None,
+    )
+    loop = GLib.MainLoop()
+    active = False
+    failed = False
+
+    def fail(error):
+        nonlocal failed
+        failed = True
+        print(error, file=sys.stderr)
+        loop.quit()
+
+    def sync_session(proxy, *_):
+        nonlocal active
+        prop = proxy.get_cached_property("Active")
+        foreground = bool(proxy.get_name_owner() and prop and prop.get_boolean())
+        if foreground == active:
+            return
+        active = foreground
+        if not active:
+            devices.close()
+            return
+        try:
+            for node, name, key_name in TARGETS:
+                code = getattr(ecodes, key_name)
+                dev = devices.enter_context(closing(InputDevice("/dev/input/by-path/" + node)))
+                if (
+                    dev.name != name
+                    or dev.phys != name + "/input0"
+                    or dev.capabilities().get(ecodes.EV_KEY) != [code]
+                ):
+                    raise OSError(f"not the dedicated {name} button")
+                dev.grab()
+                devices.callback(Button(dev, key_name, code, fail).close)
+        except (OSError, GLib.Error) as error:
+            fail(error)
+
+    with ExitStack() as devices:
+        session.connect("g-properties-changed", sync_session)
+        session.connect("notify::g-name-owner", sync_session)
+        sync_session(session)
+        if not failed:
+            loop.run()
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,108 @@
+name: Build Y900 Rootfs
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      distro:
+        description: "Distribution recipe to build"
+        required: true
+        type: choice
+        default: omarchy
+        options:
+          - omarchy
+          - arch-minimal
+      publish_release:
+        description: "Publish artifact as a GitHub Release"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (used when publish_release=true)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  lint:
+    name: Shell syntax & compliance audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell script syntax
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' f; do
+            shebang=$(head -n1 "$f")
+            if echo "$shebang" | grep -q 'python'; then
+              python3 -m py_compile "$f"
+            elif echo "$shebang" | grep -qE '^#!.*\bsh\b' && ! echo "$shebang" | grep -q 'bash'; then
+              sh -n "$f"
+            else
+              bash -n "$f"
+            fi
+            echo "OK: $f"
+          done < <(find common distros -type f \( -name '*.sh' -o -path '*/sbin/*' -o -path '*/system-sleep/*' -o -path '*/libexec/*' \) -print0)
+      - name: Audit no proprietary vendor binaries or secrets
+        run: |
+          set -euo pipefail
+          BAD=$(git ls-files | grep -E '\.(mdt|mbn|melf|7z|img|pem|key)$|id_rsa|id_ed25519' || true)
+          if [ -n "$BAD" ]; then
+            echo "Forbidden proprietary/secret files tracked in git:" >&2
+            echo "$BAD" >&2
+            exit 1
+          fi
+          echo "Compliance audit OK"
+
+  build:
+    name: Build rootfs (ARM64)
+    needs: lint
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl zstd tar openssl ca-certificates
+      - name: Determine distro
+        id: meta
+        run: |
+          DISTRO="${{ inputs.distro || 'omarchy' }}"
+          echo "distro=$DISTRO" >> "$GITHUB_OUTPUT"
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=y900-${DISTRO}-$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build ${{ steps.meta.outputs.distro }} rootfs
+        run: |
+          sudo bash "distros/${{ steps.meta.outputs.distro }}/build.sh" "$GITHUB_WORKSPACE/out"
+          sudo chown -R "$USER:$USER" "$GITHUB_WORKSPACE/out"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: y900-${{ steps.meta.outputs.distro }}-rootfs
+          path: |
+            out/y900-*.tar.zst
+            out/SHA256SUMS
+          retention-days: 30
+      - name: Publish GitHub Release
+        if: inputs.publish_release || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Y900 ${{ steps.meta.outputs.distro }} rootfs (${{ steps.meta.outputs.tag }})"
+          files: |
+            out/y900-*.tar.zst
+            out/SHA256SUMS

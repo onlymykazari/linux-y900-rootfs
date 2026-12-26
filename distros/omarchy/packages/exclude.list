@@ -1,0 +1,28 @@
+# Packages excluded from Omarchy's omarchy-base.packages and omarchy-aarch64.packages
+# when installing onto Lenovo Y900 (TB522FU) Line A Arch ARM64 base.
+# One package name per line; '#' comments and blank lines are ignored.
+
+# Bootloaders, UKI tooling, and Secure Boot packages incompatible with Android boot_b v4
+omarchy-boot-secure
+systemd-ukify
+systemd-stub-omarchy
+limine
+limine-mkinitcpio-hook
+limine-snapper-sync
+
+# Btrfs snapshot tooling (Y900 Line A rootfs is ext4; kernel CONFIG_BTRFS_FS is unverified)
+snapper
+
+# Conflicts with TB522FU pinned power-profiles-daemon
+omarchy-power-profiles-daemon
+
+# Y900 Line A already ships flash/arch/board/zram-swap.service + 90-y900-zram.conf
+zram-generator
+
+# Replaced by device-extracted vendor firmware overlay (87 files)
+linux-firmware-qcom
+qcom-firmware-extract
+ath12k-board-fallback
+
+# Assumes pacman-owned kernel packages; TB522FU unpacks modules from initramfs/bundle
+kernel-modules-hook

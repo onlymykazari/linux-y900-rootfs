@@ -1,0 +1,5 @@
+# Omarchy's HTTPS mirror of Arch Linux ARM (keeps $arch/$repo layout).
+Server = https://arm-stable-mirror.omarchy.org/$arch/$repo
+
+# Fallback upstream Arch Linux ARM mirror (uncomment if needed):
+# Server = http://mirror.archlinuxarm.org/$arch/$repo

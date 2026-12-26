@@ -1,0 +1,17 @@
+out/
+work/
+build/
+*.img
+*.tar.gz
+*.tar.zst
+*.tar.xz
+*.mdt
+*.mbn
+*.melf
+*.7z
+*.elf
+id_rsa*
+id_ed25519*
+*.pem
+*.key
+vendor-fw/

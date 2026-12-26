@@ -1,0 +1,9 @@
+# Optional Y900 hardware / magnetic-keyboard / audio helper packages for Omarchy.
+brightnessctl
+i2c-tools
+python-evdev
+python-gobject
+easyeffects
+wireplumber
+pamixer
+dnsmasq

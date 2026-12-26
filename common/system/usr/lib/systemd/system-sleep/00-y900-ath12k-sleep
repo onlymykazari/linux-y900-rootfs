@@ -1,0 +1,118 @@
+#!/bin/sh
+# Y900 / TB522FU (WCN7850 / PEACH, ath12k_wifi7_pci):
+# Unbind ath12k_wifi7_pci before suspend and rebind after resume.
+# On kernel 7.4, resume_early can fail mhi_sync_power_up() without calling
+# ATH12K_MHI_DEINIT, permanently wedging ab_pci->mhi_state = 0x1 (INIT) and
+# failing every subsequent wake with -22 / -108 until reboot.
+# Clean unbind/rebind avoids the broken resume_early path completely.
+set -u
+
+DRV="/sys/bus/pci/drivers/ath12k_wifi7_pci"
+STATE_FILE="/run/y900-ath12k-pci.addr"
+DEFAULT_DEV="0000:01:00.0"
+
+log() {
+    logger -t y900-ath12k-sleep "$*" 2>/dev/null || true
+}
+
+case "${1:-}" in
+    pre)
+        if command -v iw >/dev/null 2>&1; then
+            for p in /sys/class/ieee80211/phy*; do
+                [ -e "$p" ] || continue
+                iw phy "$(basename "$p")" wowlan disable >/dev/null 2>&1 || true
+            done
+        fi
+
+        dev=""
+        if [ -d "$DRV" ]; then
+            for d in "$DRV"/0000:*; do
+                [ -L "$d" ] || continue
+                dev="$(basename "$d")"
+                break
+            done
+        fi
+        if [ -z "$dev" ]; then
+            log "pre: no bound device under $DRV (skipping unbind)"
+            exit 0
+        fi
+
+        echo "$dev" > "$STATE_FILE"
+        if echo "$dev" > "$DRV/unbind" 2>/dev/null; then
+            i=0
+            while [ -L "$DRV/$dev" ] && [ "$i" -lt 30 ]; do
+                sleep 0.1
+                i=$((i + 1))
+            done
+            if [ -L "$DRV/$dev" ]; then
+                log "pre: WARNING unbind $dev still linked after 3s"
+            else
+                log "pre: unbound $dev cleanly"
+            fi
+        else
+            log "pre: ERROR failed to unbind $dev"
+        fi
+        ;;
+    post)
+        dev="$DEFAULT_DEV"
+        if [ -s "$STATE_FILE" ]; then
+            dev="$(cat "$STATE_FILE")"
+        fi
+
+        if [ ! -d "/sys/bus/pci/devices/$dev" ]; then
+            log "post: $dev missing from sysfs, triggering pci rescan"
+            echo 1 > /sys/bus/pci/rescan 2>/dev/null || true
+            sleep 0.5
+        fi
+
+        if [ -d "$DRV" ] && [ ! -L "$DRV/$dev" ]; then
+            if echo "$dev" > "$DRV/bind" 2>/dev/null; then
+                log "post: bound $dev"
+            else
+                log "post: ERROR bind $dev failed"
+            fi
+        elif [ -L "$DRV/$dev" ]; then
+            log "post: $dev already bound"
+        fi
+
+        found=""
+        i=0
+        while [ "$i" -lt 80 ]; do
+            for net in "/sys/bus/pci/devices/$dev/net"/wl*; do
+                if [ -d "$net" ]; then
+                    found="$(basename "$net")"
+                    break
+                fi
+            done
+            [ -n "$found" ] && break
+            sleep 0.1
+            i=$((i + 1))
+        done
+
+        if [ -z "$found" ]; then
+            log "post: no wl* netdev after 8s; retrying module reload"
+            modprobe -r ath12k_wifi7 ath12k 2>/dev/null || true
+            sleep 0.5
+            modprobe ath12k_wifi7 2>/dev/null || true
+            i=0
+            while [ "$i" -lt 80 ]; do
+                for net in "/sys/bus/pci/devices/$dev/net"/wl*; do
+                    if [ -d "$net" ]; then
+                        found="$(basename "$net")"
+                        break
+                    fi
+                done
+                [ -n "$found" ] && break
+                sleep 0.1
+                i=$((i + 1))
+            done
+        fi
+
+        if [ -n "$found" ]; then
+            log "post: Wi-Fi interface $found ready"
+        else
+            log "post: ERROR Wi-Fi interface did not appear after bind + reload"
+        fi
+        ;;
+esac
+exit 0

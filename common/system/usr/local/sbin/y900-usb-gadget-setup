@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+G=/sys/kernel/config/usb_gadget/y900
+if [ ! -d "$G" ]; then
+  echo "y900-usb-gadget-setup: $G does not exist" >&2
+  exit 1
+fi
+
+cur_udc="$(cat "$G/UDC" 2>/dev/null || true)"
+# Idempotent: already configured with ncm.usb0 and bound to UDC.
+if [ -L "$G/configs/c.1/ncm.usb0" ] && [ -n "$cur_udc" ]; then
+  echo "y900-usb-gadget-setup: already configured (UDC=$cur_udc)"
+  exit 0
+fi
+
+controller="$cur_udc"
+if [ -z "$controller" ]; then
+  for u in /sys/class/udc/*; do
+    [ -e "$u" ] || continue
+    controller="${u##*/}"
+    break
+  done
+fi
+if [ -z "$controller" ]; then
+  echo "y900-usb-gadget-setup: no UDC controller found" >&2
+  exit 1
+fi
+
+# Write newline to UDC to actually unbind in configfs.
+if [ -n "$cur_udc" ]; then
+  echo "" > "$G/UDC"
+  for i in $(seq 1 10); do
+    [ -z "$(cat "$G/UDC" 2>/dev/null || true)" ] && break
+    sleep 0.1
+  done
+fi
+cur_udc="$(cat "$G/UDC" 2>/dev/null || true)"
+if [ -n "$cur_udc" ]; then
+  echo "y900-usb-gadget-setup: failed to unbind UDC (still $cur_udc)" >&2
+  exit 1
+fi
+
+# Composite IAD class for Windows 11 native multi-function enumeration.
+# Bump idProduct from 0x0104 -> 0x0105 so Windows drops cached single-ACM descriptor.
+echo 0x1d6b > "$G/idVendor"
+echo 0x0105 > "$G/idProduct"
+echo 0xEF   > "$G/bDeviceClass"
+echo 0x02   > "$G/bDeviceSubClass"
+echo 0x01   > "$G/bDeviceProtocol"
+
+mkdir -p "$G/configs/c.1" "$G/functions/acm.usb0" "$G/functions/ncm.usb0"
+if [ ! -L "$G/configs/c.1/acm.usb0" ]; then
+  ln -s "$G/functions/acm.usb0" "$G/configs/c.1/"
+fi
+
+# Deterministic locally-administered MACs (host=Windows, dev=tablet).
+echo 02:52:2f:00:00:01 > "$G/functions/ncm.usb0/host_addr"
+echo 02:52:2f:00:00:02 > "$G/functions/ncm.usb0/dev_addr"
+if [ ! -L "$G/configs/c.1/ncm.usb0" ]; then
+  ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+fi
+
+echo "$controller" > "$G/UDC"
+echo "y900-usb-gadget-setup: bound composite ACM+NCM gadget to $controller"
