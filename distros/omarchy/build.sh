@@ -40,6 +40,8 @@ curl --http1.1 -fL --retry 5 --retry-delay 3 \
 
 echo "=== [2/6] Extract base & layer common TB522FU configs ==="
 tar -xzf "$BASE_TAR" -C "$ROOTFS" --numeric-owner --same-owner
+chown 0:0 "$ROOTFS"
+chmod 755 "$ROOTFS"
 cp -a "$REPO_ROOT/common/overlay/." "$ROOTFS/"
 cp -a "$REPO_ROOT/common/system/." "$ROOTFS/"
 chmod 0600 "$ROOTFS/etc/NetworkManager/system-connections/y900-usb-ncm.nmconnection"
@@ -108,7 +110,7 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
     pacman -Rdd --noconfirm linux-aarch64 || true
   fi
 
-  pacman -Sy --disable-download-timeout --noconfirm
+  pacman -Syu --disable-download-timeout --noconfirm --ask 4
   pacman -S --disable-download-timeout --needed --noconfirm omarchy-keyring
   pacman -S --disable-download-timeout --needed --noconfirm omarchy-settings
   pacman -S --disable-download-timeout --needed --noconfirm --ask 4 omarchy omarchy-nvim maplemono-nf-cn-basic pipewire-jack

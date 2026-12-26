@@ -36,6 +36,8 @@ curl --http1.1 -fL --retry 5 --retry-delay 3 \
   "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"
 
 tar -xzf "$BASE_TAR" -C "$ROOTFS" --numeric-owner --same-owner
+chown 0:0 "$ROOTFS"
+chmod 755 "$ROOTFS"
 cp -a "$REPO_ROOT/common/overlay/." "$ROOTFS/"
 cp -a "$REPO_ROOT/common/system/." "$ROOTFS/"
 chmod 0600 "$ROOTFS/etc/NetworkManager/system-connections/y900-usb-ncm.nmconnection"
@@ -62,7 +64,7 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   sed -i "s/^CheckSpace/# CheckSpace/" /etc/pacman.conf
   pacman-key --init
   pacman-key --populate archlinuxarm
-  pacman -Sy --noconfirm
+  pacman -Syu --noconfirm --ask 4
   pacman -S --needed --noconfirm networkmanager dnsmasq openssh sudo iw wireless-regdb
   systemctl enable NetworkManager.service sshd.service serial-getty@ttyGS0.service y900-usb-gadget.service zram-swap.service
   sed -i "s/^# CheckSpace/CheckSpace/" /etc/pacman.conf
