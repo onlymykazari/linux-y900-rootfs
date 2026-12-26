@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Switch boot target via PABL-FB POST_ABL_MISC_CFG at misc+0x1000."""
+import os
+import struct
+import subprocess
+import sys
+import zlib
+
+MISC_OFFSET = 0x1000
+CFG_FMT = "<IHBBBBBBBBB13sI"
+CFG_SIZE = 32
+MAGIC_PABL = 0x4C424150  # 'PABL'
+VERSION = 1
+
+PRIMARY_NAMES = {0: "fastboot", 1: "esp", 2: "android"}
+ONESHOT_NAMES = {0: "none", 1: "pabl", 2: "android", 3: "esp"}
+TARGET_MAP = {
+    "clear": 0,
+    "none": 0,
+    "pabl": 1,
+    "fastboot": 1,
+    "android": 2,
+    "esp": 3,
+    "linux": 3,
+    "omarchy": 3,
+}
+
+DEFAULT_MISC_PATHS = (
+    "/dev/disk/by-partlabel/misc",
+    "/dev/block/by-name/misc",
+)
+
+
+def detect_misc_path():
+    for path in DEFAULT_MISC_PATHS:
+        if os.path.exists(path):
+            return path
+    return DEFAULT_MISC_PATHS[0]
+
+
+def calc_crc(buf28):
+    return zlib.crc32(buf28) & 0xFFFFFFFF
+
+
+def read_cfg(fd):
+    os.lseek(fd, MISC_OFFSET, os.SEEK_SET)
+    raw = os.read(fd, CFG_SIZE)
+    if len(raw) != CFG_SIZE:
+        raise RuntimeError(f"short read at misc+0x1000 ({len(raw)} bytes)")
+    fields = struct.unpack(CFG_FMT, raw)
+    magic, ver = fields[0], fields[1]
+    stored_crc = fields[-1]
+    expected_crc = calc_crc(raw[:28])
+    if magic != MAGIC_PABL or ver != VERSION:
+        raise RuntimeError(
+            f"invalid PABL header: magic=0x{magic:08x} version={ver} (refusing to overwrite)"
+        )
+    if stored_crc != expected_crc:
+        raise RuntimeError(
+            f"invalid CRC32: stored=0x{stored_crc:08x} expected=0x{expected_crc:08x} (refusing to overwrite)"
+        )
+    return raw, list(fields)
+
+
+def write_cfg(fd, fields):
+    body = struct.pack(CFG_FMT[:-1], *fields[:-1])
+    new_crc = calc_crc(body)
+    new_raw = body + struct.pack("<I", new_crc)
+    assert len(new_raw) == CFG_SIZE
+    os.lseek(fd, MISC_OFFSET, os.SEEK_SET)
+    written = os.write(fd, new_raw)
+    if written != CFG_SIZE:
+        raise RuntimeError(f"short write ({written} bytes)")
+    os.fsync(fd)
+    # Readback verify
+    os.lseek(fd, MISC_OFFSET, os.SEEK_SET)
+    verify = os.read(fd, CFG_SIZE)
+    if verify != new_raw:
+        raise RuntimeError("readback verification mismatch after writing misc+0x1000")
+    return new_crc
+
+
+def parse_args(argv):
+    misc_path = None
+    no_reboot = False
+    cmd = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--no-reboot":
+            no_reboot = True
+        elif arg == "--misc":
+            if i + 1 >= len(argv):
+                raise SystemExit("error: --misc requires a path")
+            misc_path = argv[i + 1]
+            i += 1
+        elif arg in ("-h", "--help"):
+            print("Usage: y900-boot <status|pabl|android|esp|linux|clear> [--no-reboot] [--misc PATH]")
+            raise SystemExit(0)
+        elif cmd is None:
+            cmd = arg.lower()
+        else:
+            raise SystemExit(f"error: unexpected argument: {arg}")
+        i += 1
+    if cmd is None:
+        cmd = "status"
+    return cmd, no_reboot, misc_path or detect_misc_path()
+
+
+def main():
+    cmd, no_reboot, misc_path = parse_args(sys.argv[1:])
+    if cmd != "status" and cmd not in TARGET_MAP:
+        raise SystemExit(f"error: unknown command '{cmd}'")
+
+    flags = os.O_RDONLY if cmd == "status" else os.O_RDWR
+    fd = os.open(misc_path, flags)
+    try:
+        raw, fields = read_cfg(fd)
+        primary = fields[2]
+        oneshot = fields[3]
+        if cmd == "status":
+            print(
+                f"misc={misc_path} offset=0x{MISC_OFFSET:x} "
+                f"primary={PRIMARY_NAMES.get(primary, primary)} "
+                f"oneshot={ONESHOT_NAMES.get(oneshot, oneshot)} "
+                f"crc32=0x{fields[-1]:08x}"
+            )
+            return
+
+        new_oneshot = TARGET_MAP[cmd]
+        fields[3] = new_oneshot
+        new_crc = write_cfg(fd, fields)
+        print(
+            f"y900-boot: set oneshot={ONESHOT_NAMES[new_oneshot]} ({new_oneshot}) "
+            f"primary={PRIMARY_NAMES.get(primary, primary)} crc32=0x{new_crc:08x} [verified]"
+        )
+    finally:
+        os.close(fd)
+
+    if cmd != "clear" and not no_reboot:
+        os.sync()
+        if os.path.exists("/usr/bin/systemctl"):
+            subprocess.check_call(["/usr/bin/systemctl", "reboot"])
+        else:
+            subprocess.check_call(["reboot"])
+
+
+if __name__ == "__main__":
+    main()

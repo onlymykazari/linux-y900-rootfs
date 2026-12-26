@@ -1,0 +1,16 @@
+{
+  "system.y900-boot-android": {
+    "icon": "󰀲",
+    "label": "Reboot to Android",
+    "description": "One-shot boot to stock Android via PABL-FB",
+    "when": "test -x /usr/local/bin/y900-boot",
+    "action": "sudo -n /usr/local/bin/y900-boot android"
+  },
+  "system.y900-boot-pabl": {
+    "icon": "󰒓",
+    "label": "Reboot to PABL-FB",
+    "description": "One-shot boot to Post-ABL Fastboot menu",
+    "when": "test -x /usr/local/bin/y900-boot",
+    "action": "sudo -n /usr/local/bin/y900-boot pabl"
+  }
+}
