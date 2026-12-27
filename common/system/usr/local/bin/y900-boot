@@ -83,19 +83,22 @@ def write_cfg(fd, fields):
 def parse_args(argv):
     misc_path = None
     no_reboot = False
+    if_none = False
     cmd = None
     i = 0
     while i < len(argv):
         arg = argv[i]
         if arg == "--no-reboot":
             no_reboot = True
+        elif arg == "--if-none":
+            if_none = True
         elif arg == "--misc":
             if i + 1 >= len(argv):
                 raise SystemExit("error: --misc requires a path")
             misc_path = argv[i + 1]
             i += 1
         elif arg in ("-h", "--help"):
-            print("Usage: y900-boot <status|pabl|android|esp|linux|clear> [--no-reboot] [--misc PATH]")
+            print("Usage: y900-boot <status|pabl|android|esp|linux|clear> [--if-none] [--no-reboot] [--misc PATH]")
             raise SystemExit(0)
         elif cmd is None:
             cmd = arg.lower()
@@ -104,11 +107,11 @@ def parse_args(argv):
         i += 1
     if cmd is None:
         cmd = "status"
-    return cmd, no_reboot, misc_path or detect_misc_path()
+    return cmd, no_reboot, if_none, misc_path or detect_misc_path()
 
 
 def main():
-    cmd, no_reboot, misc_path = parse_args(sys.argv[1:])
+    cmd, no_reboot, if_none, misc_path = parse_args(sys.argv[1:])
     if cmd != "status" and cmd not in TARGET_MAP:
         raise SystemExit(f"error: unknown command '{cmd}'")
 
@@ -124,6 +127,12 @@ def main():
                 f"primary={PRIMARY_NAMES.get(primary, primary)} "
                 f"oneshot={ONESHOT_NAMES.get(oneshot, oneshot)} "
                 f"crc32=0x{fields[-1]:08x}"
+            )
+            return
+
+        if if_none and oneshot != 0:
+            print(
+                f"y900-boot: preserving existing oneshot={ONESHOT_NAMES.get(oneshot, oneshot)} ({oneshot})"
             )
             return
 

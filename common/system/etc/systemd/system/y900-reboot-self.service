@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep plain Linux reboot inside Omarchy 4 via PABL-FB one-shot ESP
+DefaultDependencies=no
+Before=shutdown.target umount.target final.target
+RequiresMountsFor=/dev
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/y900-boot esp --if-none --no-reboot
+
+[Install]
+WantedBy=reboot.target

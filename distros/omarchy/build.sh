@@ -151,7 +151,8 @@ IGN_EOF
     systemd-resolved.service NetworkManager.service \
     power-profiles-daemon.service systemd-oomd.service \
     sshd.service bluetooth.service serial-getty@ttyGS0.service \
-    y900-usb-gadget.service zram-swap.service ufw.service
+    y900-usb-gadget.service zram-swap.service ufw.service \
+    y900-reboot-self.service
   systemctl mask NetworkManager-wait-online.service linux-modules-cleanup.service
   # Prevent plymouthd from blocking boot on console=ttyGS0 when USB serial host DTR is absent.
   systemctl mask plymouth-start.service plymouth-read-write.service plymouth-quit.service plymouth-quit-wait.service
