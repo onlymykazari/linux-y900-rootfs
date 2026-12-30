@@ -1,4 +1,7 @@
 {
+  "system.firmware": {
+    "when": "false"
+  },
   "system.y900-boot-android": {
     "icon": "󰀲",
     "label": "Reboot to Android",
